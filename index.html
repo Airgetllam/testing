@@ -1,5 +1,6 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="referrer" content="same-origin"><title>Парящие руины</title>
+<meta name="card-chess-api" content="https://findings-testament-editor-duties.trycloudflare.com">
 <script src="https://telegram.org/js/telegram-web-app.js?65"></script>
 <style>html,body{margin:0;width:100%;height:100%;background:#191522;color:#f5e8ce;font:17px system-ui;overflow:hidden}#stage{position:absolute;left:max(env(safe-area-inset-left),var(--tg-content-safe-area-inset-left,0px));right:max(env(safe-area-inset-right),var(--tg-content-safe-area-inset-right,0px));top:max(env(safe-area-inset-top),var(--tg-content-safe-area-inset-top,0px));bottom:max(env(safe-area-inset-bottom),var(--tg-content-safe-area-inset-bottom,0px))}canvas{display:block;width:100%;height:100%;outline:0;touch-action:none}#notice{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:24px;background:#191522;gap:12px}#notice[hidden]{display:none}h1{font:26px Georgia,serif;margin:0;color:#edca91}p{margin:0}</style>
 <link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
@@ -10,13 +11,29 @@
   const status = document.getElementById('state'), tg = window.Telegram?.WebApp;
   if (!tg?.initData) { status.textContent = 'Откройте игру кнопкой приложения в Telegram.'; return; }
   tg.ready(); tg.expand(); if (tg.isVersionAtLeast('7.7')) tg.disableVerticalSwipes();
+  // Deployment setting, never a URL parameter, launch field or value from local storage.
+  const configured = document.querySelector('meta[name="card-chess-api"]').content.trim();
+  let api = location.origin;
+  if (configured) {
+    try {
+      const u = new URL(configured);
+      const localTest = location.hostname === '127.0.0.1' && u.hostname === '127.0.0.1' && u.protocol === 'http:';
+      if ((!localTest && u.protocol !== 'https:') || u.origin !== configured.replace(/\/$/, '')) throw new Error();
+      api = u.origin;
+    } catch (_) { status.textContent = 'Неверный адрес игрового сервера в настройках сайта. Нужен HTTPS-адрес без пути.'; return; }
+  } else if (location.hostname.endsWith('.github.io')) {
+    status.textContent = 'К этой странице GitHub Pages ещё не подключён игровой сервер. Владелец игры должен указать его адрес.'; return;
+  }
+  let failure = 'Нет ответа от игрового сервера. Проверьте его HTTPS-адрес и разрешённый адрес сайта.';
   try {
-    const response = await fetch('/api/session', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({init_data:tg.initData}), credentials:'omit', cache:'no-store', redirect:'error'});
+    const response = await fetch(api+'/api/session', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({init_data:tg.initData}), credentials:'omit', cache:'no-store', redirect:'error'});
     if (response.status === 401 || response.status === 403) { status.textContent = 'Не удалось подтвердить профиль. Закройте игру и откройте её заново из Telegram.'; return; }
-    if (!response.ok) throw new Error('session');
+    if (!response.ok) { status.textContent = 'Игровой сервер не открыл сессию (HTTP '+response.status+'). Проверьте подключение /api/session на хостинге.'; return; }
+    failure = 'Вместо профиля получен неверный ответ. Проверьте адрес игрового API.';
     const identity = await response.json();
     if (typeof identity.session !== 'string' || !identity.session || typeof identity.nickname !== 'string' || !identity.nickname || typeof identity.user_id !== 'string' || !/^\d+$/.test(identity.user_id)) throw new Error('session');
-    window.CardChessTelegram = Object.freeze({origin:location.origin, session:identity.session, nickname:identity.nickname, userId:identity.user_id});
+    window.CardChessTelegram = Object.freeze({origin:api, session:identity.session, nickname:identity.nickname, userId:identity.user_id});
+    failure = 'Профиль подтверждён, но файлы игры не загрузились. Проверьте публикацию index.js, index.wasm и index.pck рядом с index.html.';
     if (Engine.getMissingFeatures({threads:false}).length) { status.textContent = 'Для игры нужен WebGL 2 и WebAssembly. Обновите Telegram или откройте игру на другом устройстве.'; return; }
     status.textContent = 'Загружаем игру…';
     const stage = document.getElementById('stage'), canvas = document.getElementById('canvas');
@@ -31,7 +48,7 @@
     await engine.startGame({canvas, onProgress:(loaded,total)=>{ if(total) status.textContent='Загружаем игру: '+Math.round(100*loaded/total)+' %'; }});
     document.getElementById('notice').hidden = true;
     document.getElementById('canvas').focus();
-  } catch (_) { status.textContent = 'Не удалось загрузить игру. Проверьте соединение и снова откройте приложение.'; }
+  } catch (_) { status.textContent = failure; }
 })();
 </script></body></html>
 
