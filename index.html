@@ -27,7 +27,13 @@
   let failure = 'Нет ответа от игрового сервера. Проверьте его HTTPS-адрес и разрешённый адрес сайта.';
   try {
     const response = await fetch(api+'/api/session', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({init_data:tg.initData}), credentials:'omit', cache:'no-store', redirect:'error'});
-    if (response.status === 401 || response.status === 403) { status.textContent = 'Не удалось подтвердить профиль. Закройте игру и откройте её заново из Telegram.'; return; }
+    if (response.status === 401 || response.status === 403) {
+      const denied = await response.json().catch(() => null);
+      if (denied?.error === 'launch_expired') status.textContent = 'Данные запуска устарели. Полностью закройте мини-приложение и нажмите кнопку игры в чате бота, а не «Обновить».';
+      else if (denied?.error === 'clock_mismatch') status.textContent = 'Игровой сервер отстаёт по времени. Синхронизируйте время на ПК, где запущен сервер.';
+      else status.textContent = 'Не удалось подтвердить профиль. Откройте игру кнопкой того бота, к которому подключён сервер.';
+      return;
+    }
     if (!response.ok) { status.textContent = 'Игровой сервер не открыл сессию (HTTP '+response.status+'). Проверьте подключение /api/session на хостинге.'; return; }
     failure = 'Вместо профиля получен неверный ответ. Проверьте адрес игрового API.';
     const identity = await response.json();
@@ -44,7 +50,7 @@
       if (canvas.height !== h) canvas.height = h;
     };
     fit(); new ResizeObserver(fit).observe(stage);
-    const engine = new Engine({"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":7242068,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4});
+    const engine = new Engine({"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":7294280,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4});
     await engine.startGame({canvas, onProgress:(loaded,total)=>{ if(total) status.textContent='Загружаем игру: '+Math.round(100*loaded/total)+' %'; }});
     document.getElementById('notice').hidden = true;
     document.getElementById('canvas').focus();
