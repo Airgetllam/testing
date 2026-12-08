@@ -61,13 +61,15 @@
       status.textContent = 'Загружаем игру…';
       const stage = document.getElementById('stage'), canvas = document.getElementById('canvas');
       const fit = () => {
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        // Keep touch hit areas in CSS pixels; avoid a 4× pixel workload on high-density phones.
+        const maxScale = window.matchMedia('(pointer: coarse)').matches ? 1.5 : 2;
+        const dpr = Math.min(window.devicePixelRatio || 1, maxScale);
         const w = Math.max(1, Math.round(stage.clientWidth*dpr)), h = Math.max(1, Math.round(stage.clientHeight*dpr));
         if (canvas.width !== w) canvas.width = w;
         if (canvas.height !== h) canvas.height = h;
       };
       fit(); new ResizeObserver(fit).observe(stage);
-      const engine = new Engine({"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":7319444,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4});
+      const engine = new Engine({"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":7321572,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4});
       await engine.startGame({canvas, onProgress:(loaded,total)=>{ if(total) status.textContent='Загружаем игру: '+Math.round(100*loaded/total)+' %'; }});
       document.getElementById('notice').hidden = true;
       document.getElementById('canvas').focus();
