@@ -9,7 +9,8 @@
 <script src="index.js"></script><script>
 (async function () {
   const status = document.getElementById('state'), tg = window.Telegram?.WebApp;
-  if (!tg?.initData) { status.textContent = 'Откройте игру кнопкой приложения в Telegram.'; return; }
+  if (!tg) { status.textContent = 'Не удалось загрузить Telegram. Проверьте интернет и снова откройте игру.'; return; }
+  if (!tg.initData) { status.textContent = 'Откройте игру кнопкой приложения в Telegram.'; return; }
   tg.ready(); tg.expand(); if (tg.isVersionAtLeast('7.7')) tg.disableVerticalSwipes();
   // Deployment setting, never a URL parameter, launch field or value from local storage.
   const configured = document.querySelector('meta[name="card-chess-api"]').content.trim();
@@ -24,37 +25,55 @@
   } else if (location.hostname.endsWith('.github.io')) {
     status.textContent = 'К этой странице GitHub Pages ещё не подключён игровой сервер. Владелец игры должен указать его адрес.'; return;
   }
-  let failure = 'Нет ответа от игрового сервера. Проверьте его HTTPS-адрес и разрешённый адрес сайта.';
-  try {
-    const response = await fetch(api+'/api/session', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({init_data:tg.initData}), credentials:'omit', cache:'no-store', redirect:'error'});
-    if (response.status === 401 || response.status === 403) {
-      const denied = await response.json().catch(() => null);
-      if (denied?.error === 'launch_expired') status.textContent = 'Данные запуска устарели. Полностью закройте мини-приложение и нажмите кнопку игры в чате бота, а не «Обновить».';
-      else if (denied?.error === 'clock_mismatch') status.textContent = 'Игровой сервер отстаёт по времени. Синхронизируйте время на ПК, где запущен сервер.';
-      else status.textContent = 'Не удалось подтвердить профиль. Откройте игру кнопкой того бота, к которому подключён сервер.';
-      return;
-    }
-    if (!response.ok) { status.textContent = 'Игровой сервер не открыл сессию (HTTP '+response.status+'). Проверьте подключение /api/session на хостинге.'; return; }
-    failure = 'Вместо профиля получен неверный ответ. Проверьте адрес игрового API.';
-    const identity = await response.json();
-    if (typeof identity.session !== 'string' || !identity.session || typeof identity.nickname !== 'string' || !identity.nickname || typeof identity.user_id !== 'string' || !/^\d+$/.test(identity.user_id)) throw new Error('session');
-    window.CardChessTelegram = Object.freeze({origin:api, session:identity.session, nickname:identity.nickname, userId:identity.user_id});
-    failure = 'Профиль подтверждён, но файлы игры не загрузились. Проверьте публикацию index.js, index.wasm и index.pck рядом с index.html.';
-    if (Engine.getMissingFeatures({threads:false}).length) { status.textContent = 'Для игры нужен WebGL 2 и WebAssembly. Обновите Telegram или откройте игру на другом устройстве.'; return; }
-    status.textContent = 'Загружаем игру…';
-    const stage = document.getElementById('stage'), canvas = document.getElementById('canvas');
-    const fit = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const w = Math.max(1, Math.round(stage.clientWidth*dpr)), h = Math.max(1, Math.round(stage.clientHeight*dpr));
-      if (canvas.width !== w) canvas.width = w;
-      if (canvas.height !== h) canvas.height = h;
-    };
-    fit(); new ResizeObserver(fit).observe(stage);
-    const engine = new Engine({"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":7317956,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4});
-    await engine.startGame({canvas, onProgress:(loaded,total)=>{ if(total) status.textContent='Загружаем игру: '+Math.round(100*loaded/total)+' %'; }});
-    document.getElementById('notice').hidden = true;
-    document.getElementById('canvas').focus();
-  } catch (_) { status.textContent = failure; }
+  async function login() {
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(), 7000);
+    try {
+      let response;
+      try {
+        response = await fetch(api+'/api/session', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({init_data:tg.initData}), credentials:'omit', cache:'no-store', redirect:'error', signal:controller.signal});
+      } catch (_) { return startGame(true); }
+      if (response.status === 408 || response.status === 429 || response.status >= 500) { return startGame(true); }
+      if (response.status === 401 || response.status === 403) {
+        const denied = await response.json().catch(() => null);
+        if (denied?.error === 'launch_expired') status.textContent = 'Данные запуска устарели. Полностью закройте мини-приложение и нажмите кнопку игры в чате бота, а не «Обновить».';
+        else if (denied?.error === 'clock_mismatch') status.textContent = 'Игровой сервер отстаёт по времени. Синхронизируйте время на ПК, где запущен сервер.';
+        else status.textContent = 'Не удалось подтвердить профиль. Откройте игру кнопкой того бота, к которому подключён сервер.';
+        return;
+      }
+      if (!response.ok) { status.textContent = 'Игровой сервер не открыл сессию (HTTP '+response.status+'). Проверьте подключение /api/session на хостинге.'; return; }
+      let identity;
+      try { identity = await response.json(); }
+      catch (error) {
+        if (controller.signal.aborted || error instanceof TypeError) { return startGame(true); }
+      }
+      if (!identity || typeof identity.session !== 'string' || !identity.session || typeof identity.nickname !== 'string' || !identity.nickname || typeof identity.user_id !== 'string' || !/^\d+$/.test(identity.user_id)) {
+        status.textContent = 'Вместо профиля получен неверный ответ игрового сервера.'; return;
+      }
+      window.CardChessTelegram = Object.freeze({origin:api, session:identity.session, nickname:identity.nickname, userId:identity.user_id});
+    } finally { clearTimeout(deadline); }
+    await startGame(false);
+  }
+  async function startGame(offline) {
+    if (offline) window.CardChessTrainingOnly = true; // Local guest, no multiplayer credentials.
+    try {
+      if (Engine.getMissingFeatures({threads:false}).length) { status.textContent = 'Для игры нужен WebGL 2 и WebAssembly. Обновите Telegram или откройте игру на другом устройстве.'; return; }
+      status.textContent = 'Загружаем игру…';
+      const stage = document.getElementById('stage'), canvas = document.getElementById('canvas');
+      const fit = () => {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const w = Math.max(1, Math.round(stage.clientWidth*dpr)), h = Math.max(1, Math.round(stage.clientHeight*dpr));
+        if (canvas.width !== w) canvas.width = w;
+        if (canvas.height !== h) canvas.height = h;
+      };
+      fit(); new ResizeObserver(fit).observe(stage);
+      const engine = new Engine({"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":7319444,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4});
+      await engine.startGame({canvas, onProgress:(loaded,total)=>{ if(total) status.textContent='Загружаем игру: '+Math.round(100*loaded/total)+' %'; }});
+      document.getElementById('notice').hidden = true;
+      document.getElementById('canvas').focus();
+    } catch (_) { status.textContent = 'Не удалось загрузить файлы игры. Для первой загрузки нужен интернет. Закройте и снова откройте игру.'; }
+  }
+  await login();
 })();
 </script></body></html>
 
