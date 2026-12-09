@@ -54,8 +54,22 @@
     } finally { clearTimeout(deadline); }
     await startGame(false);
   }
+  function guestCaption(initData) {
+    const users = new URLSearchParams(initData).getAll('user');
+    if (users.length !== 1) return '';
+    let user;
+    try { user = JSON.parse(users[0]); } catch (_) { return ''; }
+    if (typeof user?.username === 'string' && /^@?[A-Za-z0-9_]{1,32}$/.test(user.username)) return user.username.replace(/^@/, '');
+    if (typeof user?.first_name !== 'string') return '';
+    const plain = user.first_name.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '').trim();
+    return Array.from(plain).slice(0, 64).join('').trimEnd();
+  }
   async function startGame(offline) {
-    if (offline) window.CardChessTrainingOnly = true; // Local guest, no multiplayer credentials.
+    if (offline) {
+      window.CardChessTrainingOnly = true;
+      // Unverified text for this launch only. Never part of CardChessTelegram.
+      window.CardChessGuestNickname = guestCaption(tg.initData);
+    }
     try {
       if (Engine.getMissingFeatures({threads:false}).length) { status.textContent = 'Для игры нужен WebGL 2 и WebAssembly. Обновите Telegram или откройте игру на другом устройстве.'; return; }
       status.textContent = 'Загружаем игру…';
@@ -69,7 +83,7 @@
         if (canvas.height !== h) canvas.height = h;
       };
       fit(); new ResizeObserver(fit).observe(stage);
-      const engine = new Engine({"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":7377724,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4});
+      const engine = new Engine({"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":true,"fileSizes":{"index.pck":7386588,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4});
       await engine.startGame({canvas, onProgress:(loaded,total)=>{ if(total) status.textContent='Загружаем игру: '+Math.round(100*loaded/total)+' %'; }});
       document.getElementById('notice').hidden = true;
       document.getElementById('canvas').focus();
