@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="referrer" content="same-origin"><title>Игра</title>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=overlays-content"><meta name="referrer" content="same-origin"><title>Игра</title>
 <meta name="card-chess-api" content="https://mage-duel.dis26.ru">
 <script src="https://telegram.org/js/telegram-web-app.js?65"></script>
 <style>html,body{margin:0;width:100%;height:100%;background:#191522;color:#f5e8ce;font:17px system-ui;overflow:hidden}#stage{position:absolute;left:max(env(safe-area-inset-left),var(--tg-content-safe-area-inset-left,0px));right:max(env(safe-area-inset-right),var(--tg-content-safe-area-inset-right,0px));top:max(env(safe-area-inset-top),var(--tg-content-safe-area-inset-top,0px));bottom:max(env(safe-area-inset-bottom),var(--tg-content-safe-area-inset-bottom,0px))}canvas{display:block;width:100%;height:100%;outline:0;touch-action:none}#notice{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:24px;background:#191522;gap:12px}#notice[hidden]{display:none}
@@ -8,6 +8,9 @@ progress{appearance:none;-webkit-appearance:none;box-sizing:border-box;width:min
 progress::-webkit-progress-bar{background:transparent}
 progress::-webkit-progress-value{border-radius:6px;background:linear-gradient(90deg,#be7238,#f4bf68 75%,#fff1bb)}
 progress::-moz-progress-bar{border-radius:6px;background:#edca91}
+#card-search{position:absolute;box-sizing:border-box;z-index:1;margin:0;padding:0 8px;border:1px solid #755666;border-radius:5px;background:#211729;color:#faf1df;font:16px Georgia,serif;color-scheme:dark}
+#card-search::placeholder{color:#c9bac5}
+#card-search:focus{outline:none;border-color:#e3c99a}
 </style>
 <link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
 <link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
@@ -84,7 +87,23 @@ progress::-moz-progress-bar{border-radius:6px;background:#edca91}
         if (total > 0) bar.value = Math.max(bar.value, 0.05 + 0.9 * Math.min(1, loaded / total));
       };
       const stage = document.getElementById('stage'), canvas = document.getElementById('canvas');
+      // lockOrientation фиксирует ТЕКУЩУЮ ориентацию, а не выбирает портрет.
+      const orientation = window.screen?.orientation;
+      let waiting = tg.isVersionAtLeast('8.0') && typeof tg.lockOrientation === 'function';
+      function lockPortrait() {
+        if (!waiting || stage.style.height || stage.clientWidth >= stage.clientHeight) return;
+        if (orientation?.type ? !orientation.type.startsWith('portrait') : Math.abs(window.orientation) === 90) return;
+        waiting = false;
+        orientation?.removeEventListener('change', lockPortrait);
+        window.removeEventListener?.('orientationchange', lockPortrait);
+        try { tg.lockOrientation(); } catch (_) { /* Не блокируем запуск в старом WebView. */ }
+      }
+      if (waiting) {
+        orientation?.addEventListener('change', lockPortrait);
+        window.addEventListener?.('orientationchange', lockPortrait);
+      }
       const fit = () => {
+        lockPortrait();
         // Размеры нажатий не меняются, на плотных экранах ограничиваем буфер рендера.
         const limited = navigator.hardwareConcurrency <= 4 || navigator.deviceMemory <= 4;
         const maxScale = window.matchMedia('(pointer: coarse)').matches ? (limited ? 1 : 1.25) : 2;
@@ -94,7 +113,48 @@ progress::-moz-progress-bar{border-radius:6px;background:#edca91}
         if (canvas.height !== h) canvas.height = h;
       };
       fit(); new ResizeObserver(fit).observe(stage);
-      const engine = new Engine({"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":true,"fileSizes":{"index.pck":104768604,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4});
+      if (window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0 || /^(android|ios)/.test(tg.platform)) {
+        // Настоящий input над полем: фокус ставит сам браузер при тапе, а не
+        // отложенный кадр Godot. Доля stage не зависит от DPR буфера canvas.
+        let thaw;
+        window.CardChessSearch = {
+          attach(value, placeholder, changed) {
+            const field = document.createElement('input');
+            field.type = 'search'; field.id = 'card-search'; field.enterKeyHint = 'search';
+            field.placeholder = placeholder; field.value = value; field.autocomplete = 'off';
+            field.autocapitalize = 'none'; field.spellcheck = false;
+            field.setAttribute('aria-label', placeholder);
+            field.oninput = () => changed(field.value);
+            field.onkeydown = event => {
+              if (!event.isComposing && (event.key === 'Enter' || event.key === 'Escape')) {
+                event.preventDefault(); field.blur(); canvas.focus({preventScroll:true});
+              }
+            };
+            field.onfocus = () => {
+              clearTimeout(thaw);
+              // Сохраняем и CSS-высоту, и буфер, пока WebView уменьшает viewport.
+              stage.style.height = stage.clientHeight + 'px';
+            };
+            field.onblur = () => {
+              // Дождаться обратного хода экранной клавиатуры.
+              thaw = setTimeout(() => { stage.style.height = ''; fit(); }, 350);
+            };
+            const blur = () => field.blur();
+            canvas.addEventListener('pointerdown', blur, true);
+            stage.appendChild(field);
+            return {
+              place(x,y,w,h) {
+                Object.assign(field.style, {left:x*100+'%', top:y*100+'%', width:w*100+'%', height:h*100+'%'});
+              },
+              detach() {
+                canvas.removeEventListener('pointerdown', blur, true);
+                field.blur(); field.remove(); field.oninput = field.onkeydown = null;
+              }
+            };
+          }
+        };
+      }
+      const engine = new Engine({"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":true,"fileSizes":{"index.pck":104789952,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4});
       await engine.startGame({canvas, onProgress});
       bar.value = 1;
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
