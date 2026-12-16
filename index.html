@@ -8,9 +8,11 @@ progress{appearance:none;-webkit-appearance:none;box-sizing:border-box;width:min
 progress::-webkit-progress-bar{background:transparent}
 progress::-webkit-progress-value{border-radius:6px;background:linear-gradient(90deg,#be7238,#f4bf68 75%,#fff1bb)}
 progress::-moz-progress-bar{border-radius:6px;background:#edca91}
-#card-search{position:absolute;box-sizing:border-box;z-index:1;margin:0;padding:0 8px;border:1px solid #755666;border-radius:5px;background:#211729;color:#faf1df;font:16px Georgia,serif;color-scheme:dark}
-#card-search::placeholder{color:#c9bac5}
-#card-search:focus{outline:none;border-color:#e3c99a}
+#card-search,#deck-name{position:absolute;box-sizing:border-box;z-index:1;margin:0;padding:0 8px;border:1px solid #755666;border-radius:5px;background:#211729;color:#faf1df;font:16px Georgia,serif;color-scheme:dark}
+#card-search::placeholder,#deck-name::placeholder{color:#c9bac5}
+#card-search:focus,#deck-name:focus{outline:none;border-color:#e3c99a}
+/* Поднимаем только редактируемое имя, не игровое поле под клавиатурой. */
+#deck-name:focus{top:8px!important;left:3%!important;width:94%!important;height:42px!important;z-index:2;box-shadow:0 3px 12px #130e19aa}
 </style>
 <link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
 <link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
@@ -118,12 +120,15 @@ progress::-moz-progress-bar{border-radius:6px;background:#edca91}
         // отложенный кадр Godot. Доля stage не зависит от DPR буфера canvas.
         let thaw;
         window.CardChessSearch = {
-          attach(value, placeholder, changed) {
+          attach(value, placeholder, changed, kind = 'search') {
             const field = document.createElement('input');
-            field.type = 'search'; field.id = 'card-search'; field.enterKeyHint = 'search';
+            const deck = kind === 'deck';
+            field.type = deck ? 'text' : 'search';
+            field.id = deck ? 'deck-name' : 'card-search';
+            field.enterKeyHint = deck ? 'done' : 'search';
             field.placeholder = placeholder; field.value = value; field.autocomplete = 'off';
             field.autocapitalize = 'none'; field.spellcheck = false;
-            field.setAttribute('aria-label', placeholder);
+            field.setAttribute('aria-label', deck ? 'Название колоды' : placeholder);
             field.oninput = () => changed(field.value);
             field.onkeydown = event => {
               if (!event.isComposing && (event.key === 'Enter' || event.key === 'Escape')) {
@@ -148,13 +153,13 @@ progress::-moz-progress-bar{border-radius:6px;background:#edca91}
               },
               detach() {
                 canvas.removeEventListener('pointerdown', blur, true);
-                field.blur(); field.remove(); field.oninput = field.onkeydown = null;
+                field.blur(); field.remove(); field.oninput = field.onkeydown = field.onfocus = field.onblur = null;
               }
             };
           }
         };
       }
-      const engine = new Engine({"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":true,"fileSizes":{"index.pck":104836048,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4});
+      const engine = new Engine({"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":true,"fileSizes":{"index.pck":104842720,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4});
       await engine.startGame({canvas, onProgress});
       bar.value = 1;
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
