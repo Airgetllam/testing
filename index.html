@@ -3,7 +3,7 @@
 <meta name="card-chess-api" content="https://mage-duel.dis26.ru">
 <script src="https://telegram.org/js/telegram-web-app.js?65"></script>
 <style>html,body{margin:0;width:100%;height:100%;background:#191522;color:#f5e8ce;font:17px system-ui;overflow:hidden}#stage{position:absolute;left:max(env(safe-area-inset-left),var(--tg-content-safe-area-inset-left,0px));right:max(env(safe-area-inset-right),var(--tg-content-safe-area-inset-right,0px));top:max(env(safe-area-inset-top),var(--tg-content-safe-area-inset-top,0px));bottom:max(env(safe-area-inset-bottom),var(--tg-content-safe-area-inset-bottom,0px))}canvas{display:block;width:100%;height:100%;outline:0;touch-action:none}#notice{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:24px;background:#191522;gap:12px}#notice[hidden]{display:none}
-#state{margin:0;max-width:28em}#state:empty,#state:not(:empty)+progress{display:none}
+#state{margin:0;max-width:28em}#state:empty,#state:not(:empty)+progress:not(.running){display:none}
 progress{appearance:none;-webkit-appearance:none;box-sizing:border-box;width:min(70vw,320px);height:12px;padding:2px;border:1px solid #bc915e;border-radius:8px;background:#2b2030;color:#edca91;overflow:hidden}
 progress::-webkit-progress-bar{background:transparent}
 progress::-webkit-progress-value{border-radius:6px;background:linear-gradient(90deg,#be7238,#f4bf68 75%,#fff1bb)}
@@ -35,6 +35,90 @@ progress::-moz-progress-bar{border-radius:6px;background:#edca91}
     } catch (_) { status.textContent = 'Неверный адрес игрового сервера в настройках сайта. Нужен HTTPS-адрес без пути.'; return; }
   } else if (location.hostname.endsWith('.github.io')) {
     status.textContent = 'К этой странице GitHub Pages ещё не подключён игровой сервер. Владелец игры должен указать его адрес.'; return;
+  }
+  // Один запрос на попытку. Контентный ключ не зависит от версии правил и HTML.
+  function arenaPack(engine, manifest) {
+    const url = new URL(manifest.url, location.href);
+    const key = 'mage-duel-arena:' + new URL('.', url).href;
+    const job = {loaded:0, size:manifest.size, state:'idle', begin};
+    async function valid(buffer) {
+      if (buffer.byteLength !== job.size) return false;
+      const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', buffer));
+      return Array.from(hash, n=>n.toString(16).padStart(2,'0')).join('') === manifest.sha256;
+    }
+    async function download() {
+      let cache;
+      try {
+        cache = await caches.open(key);
+        const hit = await cache.match(url);
+        if (hit) {
+          const bytes = await hit.arrayBuffer();
+          if (await valid(bytes)) return bytes;
+          await cache.delete(url);
+        }
+      } catch (_) { cache = null; } // Private WebView: работает без постоянного кеша.
+      const controller = new AbortController();
+      let timer;
+      const watchdog = () => {
+        clearTimeout(timer);
+        timer = setTimeout(()=>controller.abort(), 25000);
+      };
+      watchdog();
+      try {
+        const r = await fetch(url,{credentials:'omit',redirect:'error',signal:controller.signal});
+        if (!r.ok) throw Error('arena');
+        let bytes;
+        if (r.body?.getReader) {
+          const stream = r.body.getReader(), data = new Uint8Array(job.size);
+          for (;;) {
+            const {done,value} = await stream.read();
+            if (done) break;
+            watchdog(); data.set(value,job.loaded); job.loaded += value.byteLength;
+          }
+          if (job.loaded !== job.size) throw Error('incomplete');
+          bytes = data.buffer;
+        } else bytes = await r.arrayBuffer();
+        if (!await valid(bytes)) throw Error('digest');
+        if (cache) cache.put(url, new Response(bytes)).then(async()=>{
+          for (const old of await cache.keys()) if (old.url !== url.href) await cache.delete(old);
+        }).catch(()=>{});
+        return bytes;
+      } finally { clearTimeout(timer); }
+    }
+    function begin() {
+      if (job.state === 'loading' || job.state === 'ready') return;
+      job.state = 'loading'; job.loaded = 0;
+      download().then(bytes=>{
+        engine.copyToFS('/arena.pck', bytes);
+        job.loaded = job.size; job.state = 'ready';
+      }).catch(()=>{ job.state = 'failed'; });
+    }
+    return job;
+  }
+  const manifest = {"url":"arena-6474a08dd3d290cf042f.pck","size":6429164,"sha256":"6474a08dd3d290cf042f01732db1d2fa00567dbb8c3e0b29a400e20e17e5ed4d"};
+  const bar = document.getElementById('load');
+  const config = {"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":true,"fileSizes":{"index.pck":19614632,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+  let engine, assets, running = false;
+  function progress(value) {
+    bar.className = 'running';
+    bar.value = Math.max(bar.value || 0, Math.min(1,value));
+    status.textContent = Math.floor(bar.value * 100) + ' %';
+  }
+  function preload() {
+    // WASM и основной пакет загружаются параллельно с /session. До ответа
+    // не передаём управление игре, в частности при отказе в авторизации.
+    if (Engine.getMissingFeatures({threads:false}).length) return;
+    progress(0);
+    config.onProgress = (loaded,total) => {
+      const bytes = config.fileSizes?.['index.pck'] + config.fileSizes?.['index.wasm'] || total;
+      if (running && bytes > 0) progress(0.9 * loaded / bytes);
+    };
+    engine = new Engine(config);
+    if (engine.init && engine.preloadFile) {
+      running = true;
+      assets = Promise.all([engine.init(config.executable),engine.preloadFile('index.pck','index.pck')])
+        .then(()=>true, ()=>false);
+    }
   }
   async function login() {
     const controller = new AbortController();
@@ -83,11 +167,6 @@ progress::-moz-progress-bar{border-radius:6px;background:#edca91}
     }
     try {
       if (Engine.getMissingFeatures({threads:false}).length) { status.textContent = 'Для игры нужен WebGL 2 и WebAssembly. Обновите Telegram или откройте игру на другом устройстве.'; return; }
-      const bar = document.getElementById('load');
-      bar.value = 0.05; // Проверка профиля завершена, далее — объём загруженных файлов.
-      const onProgress = (loaded, total) => {
-        if (total > 0) bar.value = Math.max(bar.value, 0.05 + 0.9 * Math.min(1, loaded / total));
-      };
       const stage = document.getElementById('stage'), canvas = document.getElementById('canvas');
       // lockOrientation фиксирует ТЕКУЩУЮ ориентацию, а не выбирает портрет.
       const orientation = window.screen?.orientation;
@@ -159,15 +238,29 @@ progress::-moz-progress-bar{border-radius:6px;background:#edca91}
           }
         };
       }
-      const engine = new Engine({"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":true,"fileSizes":{"index.pck":104140776,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4});
-      await engine.startGame({canvas, onProgress});
-      bar.value = 1;
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      document.getElementById('notice').hidden = true;
-      document.getElementById('canvas').focus();
-    } catch (_) { status.textContent = 'Не удалось загрузить файлы игры. Для первой загрузки нужен интернет. Закройте и снова откройте игру.'; }
+      if (manifest) window.CardChessArena = arenaPack(engine, manifest);
+      const ready = () => {
+        progress(1);
+        requestAnimationFrame(()=>requestAnimationFrame(()=>{
+          document.getElementById('notice').hidden = true; delete window.CardChessBoot; canvas.focus();
+        }));
+      };
+      if (assets) {
+        if (!await assets) throw Error('base');
+        running = false; progress(0.9);
+        window.CardChessBoot = {progress,ready};
+        await engine.start({canvas,args:['--main-pack','index.pck',...(config.args || [])]});
+      } else {
+        await engine.startGame({canvas,onProgress:config.onProgress}); ready();
+      }
+    } catch (_) { delete window.CardChessBoot; status.textContent = 'Не удалось загрузить файлы игры. Для первой загрузки нужен интернет. Закройте и снова откройте игру.'; }
   }
-  await login();
+  try { preload(); await login(); }
+  catch (_) { status.textContent = 'Не удалось запустить игру. Проверьте подключение.'; }
+  finally {
+    running = false;
+    if (!window.CardChessBoot) bar.className = '';
+  }
 })();
 </script></body></html>
 
