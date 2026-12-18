@@ -13,16 +13,20 @@ progress::-moz-progress-bar{border-radius:6px;background:#edca91}
 #card-search:focus,#deck-name:focus{outline:none;border-color:#e3c99a}
 /* Поднимаем только редактируемое имя, не игровое поле под клавиатурой. */
 #deck-name:focus{top:8px!important;left:3%!important;width:94%!important;height:42px!important;z-index:2;box-shadow:0 3px 12px #130e19aa}
+#guest{justify-self:center;min-height:48px;padding:8px 24px;background:#68333c;color:#fff0d4;border:1px solid #bc915e;border-radius:24px;font:inherit;cursor:pointer}
+#guest:focus-visible{outline:2px solid #ffda91;outline-offset:3px}
 </style>
 <link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
 <link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
-</head><body><main id="stage"><canvas id="canvas" tabindex="0" aria-label="Игровое поле"></canvas><section id="notice" role="status"><p id="state"></p><progress id="load" value="0" max="1" aria-label="Загрузка игры"></progress></section></main><noscript>Включите JavaScript для запуска игры.</noscript>
+</head><body><main id="stage"><canvas id="canvas" tabindex="0" aria-label="Игровое поле"></canvas><section id="notice" role="status"><p id="state"></p><progress id="load" value="0" max="1" aria-label="Загрузка игры"></progress><button type="button" id="guest" hidden></button></section></main><noscript>Включите JavaScript для запуска игры.</noscript>
 <script src="index.js"></script><script>
 (async function () {
   const status = document.getElementById('state'), tg = window.Telegram?.WebApp;
-  if (!tg) { status.textContent = 'Не удалось загрузить Telegram. Проверьте интернет и снова откройте игру.'; return; }
-  if (!tg.initData) { status.textContent = 'Откройте игру кнопкой приложения в Telegram.'; return; }
-  tg.ready(); tg.expand(); if (tg.isVersionAtLeast('7.7')) tg.disableVerticalSwipes();
+  const miniApp = typeof tg?.initData === 'string' && tg.initData.length > 0;
+  const choice = document.getElementById('guest');
+  if (miniApp) {
+    tg.ready(); tg.expand(); if (tg.isVersionAtLeast('7.7')) tg.disableVerticalSwipes();
+  }
   // Deployment setting, never a URL parameter, launch field or value from local storage.
   const configured = document.querySelector('meta[name="card-chess-api"]').content.trim();
   let api = location.origin;
@@ -35,6 +39,14 @@ progress::-moz-progress-bar{border-radius:6px;background:#edca91}
     } catch (_) { status.textContent = 'Неверный адрес игрового сервера в настройках сайта. Нужен HTTPS-адрес без пути.'; return; }
   } else if (location.hostname.endsWith('.github.io')) {
     status.textContent = 'К этой странице GitHub Pages ещё не подключён игровой сервер. Владелец игры должен указать его адрес.'; return;
+  }
+  // Две независимые поставки. Не отправлять данные запуска на произвольный
+  // адрес и не привязывать к Telegram гостевую cookie другого клиента.
+  const telegramLogin = (location.origin === 'https://airgetllam.github.io' && api === 'https://mage-duel.dis26.ru') ||
+    (location.hostname === '127.0.0.1' && api.startsWith('http://127.0.0.1:') && api !== location.origin);
+  if (api !== location.origin && !telegramLogin) {
+    status.textContent = 'Чтобы играть гостем, откройте игру на домене сервера: игра и /api должны быть на одном адресе.';
+    return;
   }
   // Один запрос на попытку. Контентный ключ не зависит от версии правил и HTML.
   function arenaPack(engine, manifest) {
@@ -95,9 +107,9 @@ progress::-moz-progress-bar{border-radius:6px;background:#edca91}
     }
     return job;
   }
-  const manifest = {"url":"arena-6474a08dd3d290cf042f.pck","size":6429164,"sha256":"6474a08dd3d290cf042f01732db1d2fa00567dbb8c3e0b29a400e20e17e5ed4d"};
+  const manifest = {"url":"arena-8148ca754a12b68f637e.pck","size":6429164,"sha256":"8148ca754a12b68f637ee6c8058ef55d98b071bec15502120696d9e2bcd98834"};
   const bar = document.getElementById('load');
-  const config = {"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":true,"fileSizes":{"index.pck":19614632,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+  const config = {"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":true,"fileSizes":{"index.pck":23752904,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
   let engine, assets, running = false;
   function progress(value) {
     bar.className = 'running';
@@ -120,57 +132,66 @@ progress::-moz-progress-bar{border-radius:6px;background:#edca91}
         .then(()=>true, ()=>false);
     }
   }
-  async function login() {
+  function offerGuest(reset) {
+    status.textContent = reset
+      ? 'Не удалось восстановить гостя. Новый профиль начнёт игру с нуля. Чтобы повторить вход, обновите страницу.'
+      : 'Гостевой профиль привязан к этому браузеру.';
+    choice.hidden = false;
+    choice.textContent = reset ? 'Создать новый профиль' : 'Играть гостем';
+    choice.onclick = () => { choice.hidden = true; choice.onclick = null; return launch(reset); };
+  }
+  function uuid(s) {
+    return typeof s === 'string' && /^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(s)
+      ? s.replaceAll('-', '').toLowerCase() : '';
+  }
+  async function login(reset) {
     const controller = new AbortController();
     const deadline = setTimeout(() => controller.abort(), 7000);
     try {
       let response;
       try {
-        response = await fetch(api+'/api/session', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({init_data:tg.initData}), credentials:'omit', cache:'no-store', redirect:'error', signal:controller.signal});
+        const body = telegramLogin ? {init_data:tg.initData} : reset ? {guest:true, reset:true} : {guest:true};
+        response = await fetch(api+'/api/session', {method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify(body), credentials:telegramLogin ? 'omit' : 'same-origin', cache:'no-store', redirect:'error', signal:controller.signal});
       } catch (_) { return startGame(true); }
       if (response.status === 408 || response.status === 429 || response.status >= 500) { return startGame(true); }
-      if (response.status === 401 || response.status === 403) {
-        const denied = await response.json().catch(() => null);
-        if (denied?.error === 'launch_expired') status.textContent = 'Данные запуска устарели. Полностью закройте мини-приложение и нажмите кнопку игры в чате бота, а не «Обновить».';
-        else if (denied?.error === 'clock_mismatch') status.textContent = 'Игровой сервер отстаёт по времени. Синхронизируйте время на ПК, где запущен сервер.';
-        else status.textContent = 'Не удалось подтвердить профиль. Откройте игру кнопкой того бота, к которому подключён сервер.';
+      if (telegramLogin && (response.status === 401 || response.status === 403)) {
+        const denied = await response.json().catch(()=>null);
+        if (denied?.error === 'launch_expired') status.textContent = 'Данные запуска устарели. Закройте игру и откройте её снова кнопкой в Telegram.';
+        else if (denied?.error === 'clock_mismatch') status.textContent = 'Время на сервере не совпадает со временем запуска. Попробуйте войти позже.';
+        else status.textContent = 'Не удалось подтвердить профиль. Откройте игру кнопкой в Telegram.';
         return;
       }
+      if (response.status === 401) { offerGuest(true); return; }
+      if (response.status === 403) { status.textContent = 'Не удалось подтвердить игровой профиль.'; return; }
       if (!response.ok) { status.textContent = 'Игровой сервер не открыл сессию (HTTP '+response.status+'). Проверьте подключение /api/session на хостинге.'; return; }
       let identity;
       try { identity = await response.json(); }
       catch (error) {
         if (controller.signal.aborted || error instanceof TypeError) { return startGame(true); }
       }
-      if (!identity || typeof identity.session !== 'string' || !identity.session || typeof identity.nickname !== 'string' || !identity.nickname || typeof identity.user_id !== 'string' || !/^\d+$/.test(identity.user_id)) {
+      const id = uuid(identity?.user_id);
+      const bound = id && id === uuid(identity?.profile?.player_id);
+      // До перехода на PostgreSQL API возвращает подтверждённый числовой ID
+      // без profile. Новый API сам связывает Telegram с UUID игрока.
+      const legacy = telegramLogin && typeof identity?.user_id === 'string' &&
+        /^[1-9]\d{0,15}$/.test(identity.user_id) && Number(identity.user_id) < 2**52 && !('profile' in identity);
+      if (!identity || typeof identity.session !== 'string' || !identity.session.trim() || typeof identity.nickname !== 'string' || !identity.nickname.trim() || !(bound || legacy)) {
         status.textContent = 'Вместо профиля получен неверный ответ игрового сервера.'; return;
       }
-      window.CardChessTelegram = Object.freeze({origin:api, session:identity.session, nickname:identity.nickname, userId:identity.user_id});
+      window.CardChessTelegram = Object.freeze({origin:api, session:identity.session, nickname:identity.nickname, userId:identity.user_id,
+        ...(bound ? {profileJson:JSON.stringify(identity.profile)} : {})});
     } finally { clearTimeout(deadline); }
     await startGame(false);
   }
-  function guestCaption(initData) {
-    const users = new URLSearchParams(initData).getAll('user');
-    if (users.length !== 1) return '';
-    let user;
-    try { user = JSON.parse(users[0]); } catch (_) { return ''; }
-    if (typeof user?.username === 'string' && /^@?[A-Za-z0-9_]{1,32}$/.test(user.username)) return user.username.replace(/^@/, '');
-    if (typeof user?.first_name !== 'string') return '';
-    const plain = user.first_name.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '').trim();
-    return Array.from(plain).slice(0, 64).join('').trimEnd();
-  }
   async function startGame(offline) {
-    if (offline) {
-      window.CardChessTrainingOnly = true;
-      // Unverified text for this launch only. Never part of CardChessTelegram.
-      window.CardChessGuestNickname = guestCaption(tg.initData);
-    }
+    if (offline) window.CardChessTrainingOnly = true;
     try {
       if (Engine.getMissingFeatures({threads:false}).length) { status.textContent = 'Для игры нужен WebGL 2 и WebAssembly. Обновите Telegram или откройте игру на другом устройстве.'; return; }
       const stage = document.getElementById('stage'), canvas = document.getElementById('canvas');
       // lockOrientation фиксирует ТЕКУЩУЮ ориентацию, а не выбирает портрет.
       const orientation = window.screen?.orientation;
-      let waiting = tg.isVersionAtLeast('8.0') && typeof tg.lockOrientation === 'function';
+      let waiting = miniApp && tg.isVersionAtLeast('8.0') && typeof tg.lockOrientation === 'function';
       function lockPortrait() {
         if (!waiting || stage.style.height || stage.clientWidth >= stage.clientHeight) return;
         if (orientation?.type ? !orientation.type.startsWith('portrait') : Math.abs(window.orientation) === 90) return;
@@ -194,7 +215,7 @@ progress::-moz-progress-bar{border-radius:6px;background:#edca91}
         if (canvas.height !== h) canvas.height = h;
       };
       fit(); new ResizeObserver(fit).observe(stage);
-      if (window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0 || /^(android|ios)/.test(tg.platform)) {
+      if (window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0 || /^(android|ios)/.test(tg?.platform)) {
         // Настоящий input над полем: фокус ставит сам браузер при тапе, а не
         // отложенный кадр Godot. Доля stage не зависит от DPR буфера canvas.
         let thaw;
@@ -255,12 +276,25 @@ progress::-moz-progress-bar{border-radius:6px;background:#edca91}
       }
     } catch (_) { delete window.CardChessBoot; status.textContent = 'Не удалось загрузить файлы игры. Для первой загрузки нужен интернет. Закройте и снова откройте игру.'; }
   }
-  try { preload(); await login(); }
-  catch (_) { status.textContent = 'Не удалось запустить игру. Проверьте подключение.'; }
-  finally {
-    running = false;
-    if (!window.CardChessBoot) bar.className = '';
+  async function launch(reset) {
+    try {
+      if (!engine) preload();
+      if (telegramLogin && !miniApp) await startGame(true);
+      else await login(reset);
+    }
+    catch (_) { status.textContent = 'Не удалось запустить игру. Проверьте подключение.'; }
+    finally {
+      running = false;
+      if (!window.CardChessBoot) bar.className = '';
+    }
   }
+  if (miniApp) await launch(false);
+  else if (telegramLogin) {
+    status.textContent = 'Для входа в аккаунт и игры «1 на 1» откройте игру кнопкой приложения в Telegram. В браузере доступна тренировка без сохранения прогресса.';
+    choice.textContent = 'Начать тренировку';
+    choice.hidden = false;
+    choice.onclick = () => { choice.hidden = true; choice.onclick = null; return launch(false); };
+  } else offerGuest(false);
 })();
 </script></body></html>
 
