@@ -109,7 +109,7 @@ progress::-moz-progress-bar{border-radius:6px;background:#edca91}
   }
   const manifest = {"url":"arena-8148ca754a12b68f637e.pck","size":6429164,"sha256":"8148ca754a12b68f637ee6c8058ef55d98b071bec15502120696d9e2bcd98834"};
   const bar = document.getElementById('load');
-  const config = {"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":true,"fileSizes":{"index.pck":23752904,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+  const config = {"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":true,"fileSizes":{"index.pck":23753848,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
   let engine, assets, running = false;
   function progress(value) {
     bar.className = 'running';
@@ -180,6 +180,7 @@ progress::-moz-progress-bar{border-radius:6px;background:#edca91}
         status.textContent = 'Вместо профиля получен неверный ответ игрового сервера.'; return;
       }
       window.CardChessTelegram = Object.freeze({origin:api, session:identity.session, nickname:identity.nickname, userId:identity.user_id,
+        telegramStatus: !telegramLogin ? 'guest' : legacy ? 'login' : 'linked',
         ...(bound ? {profileJson:JSON.stringify(identity.profile)} : {})});
     } finally { clearTimeout(deadline); }
     await startGame(false);
