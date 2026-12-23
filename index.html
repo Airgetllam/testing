@@ -36,7 +36,7 @@ new ResizeObserver(fit).observe(canvas.parentElement);
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 (async () => {
   try {
-    const engine = new Engine({"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"crypt","experimentalVK":false,"fileSizes":{"crypt.pck":24094700,"crypt.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4});
+    const engine = new Engine({"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"crypt","experimentalVK":false,"fileSizes":{"crypt.pck":24096140,"crypt.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4});
     await engine.startGame({canvas, persistentPaths: [], onProgress: (n,max) => {
       if (max > 0) bar.value = n/max;
     }});
